@@ -32,8 +32,6 @@ if TYPE_CHECKING:
 
     from pylingual.control_flow_reconstruction.model_view import CflowRequest
     import transformers
-
-    from pylingual.utils.version import PythonVersion
 else:
     lazy_import("torch")
     lazy_import("transformers")
@@ -104,6 +102,8 @@ class CacheTranslator:
         self.decode_excluded_ids = {identifier for role in roles if (identifier := getattr(tokenizer, f"{role}_token_id", None)) is not None}
         bad_words_ids = getattr(getattr(model, "generation_config", None), "bad_words_ids", None) or []
         self.decode_excluded_ids.update(identifier for group in bad_words_ids for identifier in group)
+        if not self.decode_excluded_ids:
+            self.decode_excluded_ids = {0, 1, 2, 3, 4}
         self.constraint_index = TokenizerConstraintIndex(tokenizer, bad_words_ids=bad_words_ids) if use_constraints else None
         self.model.to(self.device)
         self.model.eval()
@@ -187,6 +187,56 @@ class CacheTranslator:
 
         with torch.no_grad():
             return self.model.generate(**encoded, **gen_kwargs)
+
+    def translate_beam(
+        self,
+        args: list[str],
+        *,
+        num_beams: int = 4,
+        max_length: int | None = None,
+        version: PythonVersion | tuple[int, int] | str | None = None,
+        check_timeout: callable = None,
+    ) -> list[list[str]]:
+        """Return up to ``num_beams`` deduplicated completed candidate translations per request without mutating caches."""
+        if not args:
+            return []
+        if check_timeout is not None:
+            check_timeout()
+        normalized_args = [normalize_masks(fix_jump_targets(x)) for x in args]
+        norm_texts = [norm for norm, _ in normalized_args]
+        eff_max_len = max_length if max_length is not None else self.retry_max_length
+        try:
+            output = self._generate_batch(norm_texts, version=version, max_length=eff_max_len, num_beams=num_beams)
+        except Exception as e:
+            if not _is_resource_error(e):
+                raise
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            logger.info(f"Beam translation OOM ({e!r}); skipping beam retry")
+            return [[] for _ in args]
+
+        candidates_per_req: list[list[str]] = []
+        output_rows = output.tolist()
+        rows_per_req = max(1, len(output_rows) // len(args))
+        mask_counts = [_mask_count(norm) for norm in norm_texts]
+        for idx, (_, order) in enumerate(normalized_args):
+            seen: set[str] = set()
+            cands: list[str] = []
+            for b in range(rows_per_req):
+                row_toks = output_rows[idx * rows_per_req + b]
+                if not self._is_valid_completed(row_toks, mask_count=mask_counts[idx], version=version):
+                    continue
+                decoded = self._decode_sequence(row_toks)
+                if _has_oob_mask_index(decoded, len(order)):
+                    continue
+                restored = restore_masks(decoded, order)
+                if has_oob_masks(restored):
+                    continue
+                if restored not in seen:
+                    seen.add(restored)
+                    cands.append(restored)
+            candidates_per_req.append(cands)
+        return candidates_per_req
 
     def _has_natural_eos(self, token_ids: list[int]) -> bool:
         eos_id = self.tokenizer.eos_token_id

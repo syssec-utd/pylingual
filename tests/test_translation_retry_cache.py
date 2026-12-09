@@ -100,7 +100,7 @@ def test_cap_exhaustion_retries_once_and_never_caches_unfinished_or_invalid():
     model4 = _StubGenModel(tok, lambda **kwargs: torch.tensor([[0, 9, 2]]))
     translator4 = CacheTranslator(model4, tok, cache_namespace="stmt@rev", use_constraints=False)
     out4 = translator4(["LOAD_CONST <mask_0>"], version=PythonVersion((3, 12)))
-    assert out4 == ["<mask_1>"]
+    assert out4 == ["<oob_mask_1>"]
     assert len(translator4.cache) == 0
 
 

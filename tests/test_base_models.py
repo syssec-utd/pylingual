@@ -93,6 +93,7 @@ def test_flat_configuration_pins_one_model_pair():
         "SEGMENTATION_MODEL": {"REPO": "syssec-utd/pylingual-shared-segmentation-v3", "REVISION": "37cfee8f8e7bc16c4050056ffcdead83f714c7cf"},
         "STATEMENT_MODEL": {"REPO": "syssec-utd/pylingual-shared-statement-v3", "REVISION": "a20bc4d28fe8641df0f90aa3665431368930c329"},
         "TOKENIZER": {"REPO": "syssec-utd/pylingual-shared-tokenizer-v1", "REVISION": "d23233a4bb237dcc3b1660e46a42f9189eaf0f6c"},
+        "CONTROL_FLOW_MODEL": {"REPO": "syssec-utd/pylingual-v1-control-flow", "REVISION": "main"},
     }
 
 

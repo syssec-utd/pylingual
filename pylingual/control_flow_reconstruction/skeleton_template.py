@@ -104,7 +104,8 @@ class SkeletonTemplate(ControlFlowTemplate):
                 elif not (in_loop and text in ("break", "continue")):
                     text = "" if text in KEYWORD_LINES else sanitize_line(text)  # structure without a block is a mistranslation
                 if text:
-                    lines.append(SourceLine(text, depth, self.blame))
+                    src_idx = (inst.starts_line - 1) if inst.starts_line is not None else None
+                    lines.append(SourceLine(text, depth, self.blame, source_idx=src_idx))
             if inst.opname == "LOAD_CONST" and iscode(inst.argval) and inst.argval in source.cfts and inst.argval.co_name not in comprehension_names:
                 lines.append(SourceLine("", depth + 1, inst.argval, inst.argval))
         return lines
