@@ -110,8 +110,9 @@ def test_segmentation_preserves_reference_torch_confidence(tokenizer, tmp_path):
         patch.object(models.transformers.AutoModelForTokenClassification, "from_pretrained", return_value=model),
         patch.object(models.transformers.T5ForConditionalGeneration, "from_pretrained", return_value=TranslationModel(tokenizer)),
         patch.object(models.transformers.PreTrainedTokenizerFast, "from_pretrained", return_value=tokenizer),
+        patch.object(models.TransitionPredictor, "from_pretrained", return_value=Mock()),
     ):
-        segmenter, _ = models.load_models.__wrapped__(config_file, device=torch.device("cpu"))
+        segmenter, _, _ = models.load_models.__wrapped__(config_file, device=torch.device("cpu"))
     for predictions in segmenter(["LOAD_CONST None", "RETURN_VALUE"], batch_size=2):
         assert predictions
         assert all(row["entity"] == "E" for row in predictions)
@@ -128,10 +129,12 @@ def test_loading_reuses_segmentation_model_and_translation_cache(tokenizer, tmp_
     path = tmp_path / "models.yaml"
     path.write_text((Path(models.__file__).parent / "decompiler_config.yaml").read_text())
     segmentation, translation = TranslationModel(tokenizer), TranslationModel(tokenizer)
+    cflow = Mock()
     with (
         patch.object(models.transformers.AutoModelForTokenClassification, "from_pretrained", return_value=segmentation) as seg_load,
         patch.object(models.transformers.T5ForConditionalGeneration, "from_pretrained", return_value=translation) as stmt_load,
         patch.object(models.transformers.PreTrainedTokenizerFast, "from_pretrained", return_value=tokenizer) as tokenizer_load,
+        patch.object(models.TransitionPredictor, "from_pretrained", return_value=cflow) as cflow_load,
         patch.object(models, "_free_device_memory"),
         patch.object(models.redis, "StrictRedis", return_value=Mock()),
     ):
@@ -140,7 +143,8 @@ def test_loading_reuses_segmentation_model_and_translation_cache(tokenizer, tmp_
     assert first[0] is last[0] and first[0].model is segmentation
     assert isinstance(first[0], models.OpcodeSegmenter)
     assert first[1] is last[1] and first[1].model is translation
-    assert seg_load.call_count == stmt_load.call_count == 1
+    assert first[2] is last[2] and first[2] is cflow
+    assert seg_load.call_count == stmt_load.call_count == cflow_load.call_count == 1
     assert tokenizer_load.call_count == 2
     assert {call.kwargs["subfolder"] for call in tokenizer_load.call_args_list} == {"statement", "segmentation"}
     assert first[1].redis_namespace_prefix.startswith("syssec-utd/pylingual-shared-statement-v3@a20bc4")

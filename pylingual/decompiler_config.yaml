@@ -9,3 +9,7 @@ STATEMENT_MODEL:
 TOKENIZER:
   REPO: syssec-utd/pylingual-shared-tokenizer-v1
   REVISION: d23233a4bb237dcc3b1660e46a42f9189eaf0f6c
+
+CONTROL_FLOW_MODEL:
+  REPO: syssec-utd/pylingual-v1-control-flow
+  REVISION: main
