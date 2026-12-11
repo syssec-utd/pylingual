@@ -1,5 +1,7 @@
 import py_compile
 
+import pytest
+
 from pylingual.equivalence_check import PatchedPYC, compare_pyc
 
 ORIGINAL = """
@@ -30,6 +32,27 @@ def _key(results):
 
 def _fresh(original, candidate):
     return _key(compare_pyc(PatchedPYC(original), PatchedPYC(candidate).pyc))
+
+
+@pytest.mark.parametrize(
+    ("original_params", "candidate_params"),
+    [
+        ("a", "a, b"),
+        ("a", "a, /"),
+        ("a", "*, a"),
+        ("a", "b"),
+        ("a, b", "b, a"),
+        ("a", "a, *args"),
+        ("a", "a, **kwargs"),
+    ],
+)
+def test_different_function_signatures_are_not_equivalent(tmp_path, original_params, candidate_params):
+    original = _pyc(tmp_path, "original", f"def f({original_params}):\n    return None\n")
+    candidate = _pyc(tmp_path, "candidate", f"def f({candidate_params}):\n    return None\n")
+
+    results = compare_pyc(original, candidate)
+
+    assert [(result.name_a, result.success) for result in results] == [("<module>", True), ("<module>.f", False)]
 
 
 def test_identical_code_objects_are_shared(tmp_path):
