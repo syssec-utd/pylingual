@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import difflib
+from inspect import CO_VARARGS, CO_VARKEYWORDS
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -66,6 +67,13 @@ def compare_instruction(inst_a: Inst, inst_b: Inst):
     return False
 
 
+def _parameter_signature(bytecode: EditableBytecode):
+    code = bytecode.codeobj
+    flags = code.co_flags & (CO_VARARGS | CO_VARKEYWORDS)
+    count = code.co_argcount + code.co_kwonlyargcount + bool(flags & CO_VARARGS) + bool(flags & CO_VARKEYWORDS)
+    return code.co_argcount, getattr(code, "co_posonlyargcount", 0), code.co_kwonlyargcount, flags, bytecode.co_varnames[:count]
+
+
 def compare_bytecode(pyc_a: EditableBytecode, pyc_b: EditableBytecode) -> bcComparisonResult:
     """
     Directly Compares two pyc files by recursing through root bytecode and all child bytecodes of pyc files
@@ -77,7 +85,7 @@ def compare_bytecode(pyc_a: EditableBytecode, pyc_b: EditableBytecode) -> bcComp
     :param pyc_b: Second pyc to compare
     """
 
-    if len(pyc_a) != len(pyc_b):
+    if len(pyc_a) != len(pyc_b) or _parameter_signature(pyc_a) != _parameter_signature(pyc_b):
         return bcComparisonResult(False)
 
     if pyc_a.named_exception_table != pyc_b.named_exception_table:
