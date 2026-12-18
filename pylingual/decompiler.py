@@ -46,7 +46,7 @@ from pylingual.equivalence_check import PatchedPYC, TestResult, compare_pyc
 from pylingual.models import CacheTranslator, load_models
 from pylingual.utils.generate_bytecode import CompileError, PyenvError, compile_version
 from pylingual.masking.model_disasm import create_global_masker, restore_masked_source_text, encode_opcodes
-from pylingual.preprocessor import Preprocessor
+from pylingual.preprocessor import Preprocessor, resolve_container_templates
 from pylingual.editable_bytecode import PYCFile
 from pylingual.segmentation.segmentation_search_strategies import get_top_k_predictions, m_deep_top_k, naive_confidence_priority, filter_subwords
 from pylingual.segmentation.sliding_window import merge, sliding_window
@@ -269,7 +269,7 @@ class Decompiler:
     def preprocess_bytecode(self):
         logger.info(f"Preprocessing bytecode for {self.name}...")
         try:
-            Preprocessor().preprocess(self.pyc)
+            Preprocessor(fold_dynamic=True).preprocess(self.pyc)
         except Exception as e:
             logger.warning(f"Preprocessing failed for {self.name}, continuing without container recovery: {e}")
 
@@ -380,6 +380,9 @@ class Decompiler:
             flattened_translation_requests = list(itertools.chain.from_iterable(translation_requests))
             self.translation_results = self.translator(flattened_translation_requests, check_timeout=self.check_timeout, version=self.version)
             unflatten(self.translation_results, translation_requests)
+            if resolve_container_templates(self.pyc, self.global_masker, self.translator, self.version, check_timeout=self.check_timeout):
+                self.unmask_cache = {}
+                self.unmask_cache_size = None
             self.update_source_lines()
         except Exception as e:
             e.add_note("From translation")

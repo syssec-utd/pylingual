@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
 from pylingual.masking.ast_masker import RewriteMasks, custom_unparse
 from pylingual.masking.global_masker import Masker
+from pylingual.preprocessor.container_recovery.template import ContainerTemplate
 
 mask_regex = re.compile(r"(?<=<mask_)(?:0|[1-9][0-9]*)(?=>)", re.ASCII)
 # Full-token form used when rewriting model output back into the global mask namespace
@@ -63,16 +64,40 @@ def create_global_masker(bytecode: EditableBytecode) -> Masker:
     for bc in bytecode.iter_bytecodes():
         bc_co = bc.to_code(no_lnotab=True)
         preprocessed = [inst.argval for inst in bc.instructions if getattr(inst, "preprocessed_container", False)]
+        non_preprocessed_consts = [
+            inst.argval
+            for inst in bc.instructions
+            if inst.opname in ("LOAD_CONST", "RETURN_CONST") and not getattr(inst, "preprocessed_container", False)
+        ]
 
         # create consts
-        # Code objects are immutable and must never enter the global table, so don't copy them either
-        consts = [value if iscode(value) else deepcopy(value) for value in (getattr(const, "codeobj", const) for const in bc.co_consts)]
+        # Code objects and ContainerTemplates are immutable and must not be deep-copied
+        consts = [
+            value if (iscode(value) or isinstance(value, ContainerTemplate)) else deepcopy(value)
+            for value in (getattr(const, "codeobj", const) for const in bc.co_consts)
+        ]
 
-        # add LOAD_SMALL_INT values to consts (3.14+)
+        # Include LOAD_SMALL_INT values (3.14+) and container-const references from folded DynamicExpr holes
+        def _collect_hole_consts(template: ContainerTemplate) -> None:
+            for hole in template.iter_dynamic_exprs():
+                for inst in hole.frozen_insts:
+                    if bc.version >= (3, 14) and inst.opname == "LOAD_SMALL_INT":
+                        consts.append(inst.argval)
+                    elif inst.opname in ("LOAD_CONST", "RETURN_CONST"):
+                        if getattr(inst, "preprocessed_container", False):
+                            preprocessed.append(inst.argval)
+                            consts.append(inst.argval)
+                        else:
+                            non_preprocessed_consts.append(inst.argval)
+
         if bc.version >= (3, 14):
             for inst in bc.instructions:
                 if inst.opname == "LOAD_SMALL_INT":  # duplicate consts will be filtered out later
                     consts.append(inst.argval)
+
+        for value in list(consts):
+            if isinstance(value, ContainerTemplate):
+                _collect_hole_consts(value)
 
         while consts:
             const = consts.pop(0)
@@ -85,9 +110,17 @@ def create_global_masker(bytecode: EditableBytecode) -> Masker:
                 if const.co_name not in comprehension_names:
                     intern(bc.resolve_namespace(const.co_name))
                 continue
-            if type(const) in (list, tuple, frozenset, set) and not any(type(const) is type(value) and const == value for value in preprocessed):
+            if isinstance(const, ContainerTemplate):
+                intern(const)
+                continue
+            is_pre = any(type(const) is type(value) and const == value for value in preprocessed)
+            is_unpre = any(type(const) is type(value) and const == value for value in non_preprocessed_consts)
+            if type(const) in (list, tuple, frozenset, set) and not is_pre:
                 if const in global_tab:
                     continue
+                consts.extend(const)
+            elif type(const) in (list, tuple, frozenset, set) and is_pre and is_unpre:
+                intern(const)
                 consts.extend(const)
             elif type(const) is slice:
                 if const in global_tab:
@@ -152,6 +185,8 @@ def restore_masked_source(file_path: pathlib.Path, masker: Masker, python_versio
 
 
 def format_source_replacement(mask_value: str) -> str:
+    if isinstance(mask_value, ContainerTemplate):
+        return mask_value.render()
     if type(mask_value) is slice:
         start = "" if mask_value.start is None else format_source_replacement(mask_value.start)
         stop = "" if mask_value.stop is None else format_source_replacement(mask_value.stop)
@@ -313,8 +348,14 @@ def restore_masked_source_text(lines: list[str], masker: Masker) -> list[str]:
         # code objects are not source values and must never be spliced into the source
         if iscode(getattr(value, "codeobj", value)):
             continue
-        replacement = format_source_replacement(value)
-        if isinstance(value, (list, tuple, frozenset, set, dict)):
+        if isinstance(value, ContainerTemplate) and value.rendered_source is None:
+            try:
+                replacement = value.render()
+            except RuntimeError:
+                continue
+        else:
+            replacement = format_source_replacement(value)
+        if isinstance(value, (list, tuple, frozenset, set, dict, ContainerTemplate)):
             # The model sometimes quotes an atomic container mask as though it were a string.
             # Consume those wrapper quotes rather than escaping the container's contents.
             replacements[re.escape(f"'{mask}'")] = replacement
