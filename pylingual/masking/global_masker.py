@@ -5,6 +5,7 @@ from xdis.cross_types import UnicodeForPython3, LongTypeForPython3
 
 from pylingual.editable_bytecode import Inst
 from pylingual.editable_bytecode.utils import comprehension_names, find_loadconst_codeobj_from_makefunc
+from pylingual.preprocessor.container_recovery.template import ContainerTemplate
 
 
 # added type-sensitivity to the dict to differentiate true/1 and false/0
@@ -46,6 +47,8 @@ class TypeSensitiveDict(MutableMapping):
         return self.store.values()
 
     def _key_transform(self, key):
+        if isinstance(key, ContainerTemplate):
+            return (id(key), ContainerTemplate)
         if type(key) == UnicodeForPython3:
             return (key.value.decode("utf-8"), str)
         if type(key) == LongTypeForPython3:
@@ -199,7 +202,7 @@ class Masker:
             elif isinstance(inst.argval, str) and inst.argval in self.global_tab:  # have to do this check incase string is varname of type annotation
                 view = f"{inst.opname} , {repr(self.mask(inst.argval))}"
 
-            elif type(inst.argval) in (list, tuple, frozenset, set, dict) and getattr(inst, "preprocessed_container", False):
+            elif isinstance(inst.argval, (list, tuple, frozenset, set, dict, ContainerTemplate)) and getattr(inst, "preprocessed_container", False):
                 # Container constants recovered by the preprocessor are masked atomically.
                 # TODO: Providing type information via type(inst.argval).__name__(<mask_N>) would
                 # give the model useful context, but the current model was not trained on that format
